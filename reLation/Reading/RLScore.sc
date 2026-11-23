@@ -25,16 +25,29 @@ RLScore {
 		^super.newCopyArgs(system ?? { RLEDO(12) }, notes ? [], chords ? [], marks ? [], measures ? [], info ? IdentityDictionary.new)
 	}
 
+	// A piece whose file says \division (HomewareSC's score_read.py --division N: a keyboard tuned to another
+	// division of the octave than twelve, a key a step) is read in that division: a note's pitch is its key
+	// counted from \reference (a key of pitch class 0), and its place on the line of fifths, when the file
+	// gives one, is on the line of that division's fifth (nil where the division has several circles of fifths).
 	*read { |path, system|
-		var sys = system ?? { RLEDO(12) }, d = REJSON.read(path), global, base, notes, chords, fifth, mode;
+		var d = REJSON.read(path), division, reference, sys, global, base, notes, chords, fifth, mode;
 		if(d.isNil) { Error("RLScore: nothing read at %".format(path)).throw };
+		division = d[\division];
+		reference = d[\reference] ? 0;
+		sys = system ?? { RLEDO(division ? 12) };
 		if(sys.isKindOf(RLEDO).not) { Error("RLScore: an RLEDO is needed to place spelled notes, not %".format(sys)).throw };
 		global = d[\global];
 		mode = global[\mode].asSymbol;
 		fifth = sys.pitchInterval([3, 2]);
+		if(division.notNil) {
+			if(sys.steps != division) { Error("RLScore: the piece is in % steps to the octave, the system in %".format(division, sys.steps)).throw };
+			if(d[\fifth].notNil and: { d[\fifth] != fifth }) {
+				Error("RLScore: the piece is spelled on a fifth of % steps, the system's is %".format(d[\fifth], fifth)).throw
+			};
+		};
 		base = global[\tpc];
 		notes = d[\notes].collect { |n|
-			var pitch = this.pitchOf(sys, n[2], n[3]);
+			var pitch = if(division.notNil) { n[2] - reference } { this.pitchOf(sys, n[2], n[3]) };
 			(onset: n[0].asFloat, dur: n[1].asFloat, pitch: pitch, pc: sys.pc(pitch), tpc: n[3], staff: n[4], mn: n[6])
 		};
 		chords = d[\harmonies].collect { |h|
@@ -48,7 +61,8 @@ RLScore {
 		};
 		^this.new(sys, notes, chords, d[\marks] ? [], d[\measures] ? [],
 			IdentityDictionary[\piece -> d[\piece].asString, \source -> d[\source].asString, \tpc -> base, \mode -> mode,
-				\name -> global[\name].asString, \duration -> d[\duration].asFloat, \given -> (global[\given] != false)])
+				\name -> global[\name].asString, \duration -> d[\duration].asFloat, \given -> (global[\given] != false),
+				\division -> division])
 	}
 
 	// A spelled note as a pitch of an equal division: its fifths, and the octaves that put it at its MIDI height.
