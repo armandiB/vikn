@@ -30,12 +30,23 @@
 //                    analysed scores (HomewareSC, Math/Category_Theory/fit/dcml_notes.py). Count it on other
 //                    pieces than the one read.
 // A kind of chord is a set of tones in fifths from the root: [0, 1, 4] a major triad, [-3, 0, 1] a minor one.
+//
+// By pitch class (byClass): a tone is a pitch class of the score's system, not a place on the line of fifths,
+// and each kind of chord is placed in that system by ratio: a tone four fifths above the root is a major third,
+// 5/4, wherever the division puts 5/4 (RLChordFit.ratioOf; in 22 steps a major third is 7 steps, which is nine
+// fifths, not four). So the counts made on twelve notes read a division where thirds are not stacks of fifths,
+// and one with several circles of fifths, whose notes have no place on a line of them. What is lost: spelling
+// (an augmented sixth and a dominant seventh are one set of pitch classes in twelve notes). It is the default
+// only for a score in another division whose notes are not spelled (several circles of fifths); where they are,
+// the two ways are two readings (in 17 steps a triad's third is four fifths, 424 cents, not the 5/4 of 353), and
+// which one a piece means is for its notes to say: the cheaper (HomewareSC's score_fit.scd tries both).
 
 RLChordFit {
 	classvar <defaultModel;
 	var <score, <model, <grain, <maxSpan, <rate, <system, <chords, <cost, <times;
 	var tOffsets, tRoles, tIn, tOut, tBits, tNames, cin, cout, presentBits, absentBits, bassBits, rootBits, startBits, stayBits;
 	var notes, moves, places, stayCum, sliceKeys, sliceWeights, sliceSavings, sliceBase, sliceTotal, sliceLow, span = 24, width;
+	var <byClass, tFifths;
 
 	*initClass {
 		defaultModel = IdentityDictionary[
@@ -63,7 +74,27 @@ RLChordFit {
 	// The one number here not counted but chosen: 4 to 6 gave the most of the analysts' roots on three first
 	// movements of Beethoven (sonatas 2, 5, 10); the best value differs from movement to movement (1 to 12).
 	// grain nil: the grid the model was counted on (0.5 when it does not say).
-	*new { |score, model, grain, maxSpan = 8, rate = 4| ^super.new.prInit(score, model, grain, maxSpan, rate) }
+	// byClass: tones as pitch classes and kinds placed by ratio (above); nil: so for a score in another division
+	// whose notes have no place on a line of fifths.
+	*new { |score, model, grain, maxSpan = 8, rate = 4, byClass| ^super.new.prInit(score, model, grain, maxSpan, rate, byClass) }
+
+	// A tone some fifths from its root as a just ratio [numerator, denominator]: the shortest way to it by fifths
+	// (3/2) and major thirds (5/4), a third counting for four fifths: 4 -> 5/4, -3 -> 6/5 (a fifth up, a third
+	// down), -2 -> 16/9 (two fifths down), 5 -> 15/8, -6 -> 64/45. What a kind of chord counted on twelve notes
+	// means where a third is not four fifths.
+	*ratioOf { |offset|
+		var best = nil, a, two, num = 1, den = 1;
+		(-4 .. 4).do { |b|
+			var fifths = offset - (4 * b), size = fifths.abs + b.abs;
+			if(best.isNil or: { size < best[0] } or: { (size == best[0]) and: { b.abs < best[2].abs } }) { best = [size, fifths, b] };
+		};
+		a = best[1];
+		two = (a + (2 * best[2])).neg;
+		if(a > 0) { num = num * (3 ** a) } { den = den * (3 ** a.neg) };
+		if(best[2] > 0) { num = num * (5 ** best[2]) } { den = den * (5 ** best[2].neg) };
+		if(two > 0) { num = num * (2 ** two) } { den = den * (2 ** two.neg) };
+		^[num.asInteger, den.asInteger]
+	}
 
 	*readModel { |path|
 		var m = if(File.exists(path.asString.standardizePath)) { REJSON.read(path) };
@@ -144,14 +175,15 @@ RLChordFit {
 		^starts
 	}
 
-	prInit { |sc, md, gr, ms, rt|
+	prInit { |sc, md, gr, ms, rt, bc|
 		score = sc;
 		system = sc.system;
+		byClass = bc ?? { sc.info[\division].notNil and: { sc.notes.any { |n| n[\tpc].notNil }.not } };
 		model = md ? defaultModel;
 		grain = gr ?? { model[\grain] ? 0.5 };
 		maxSpan = ms;
 		rate = rt;
-		width = (2 * span) + 1;
+		width = if(byClass) { system.steps } { (2 * span) + 1 };
 		this.prModel;
 		this.prNotes;
 		this.prSolve;
@@ -182,13 +214,19 @@ RLChordFit {
 			held = tOffsets[i].select { |o| RLChordFit.role(o).isNil }.collect { |o| figures[o] ? o.asString };
 			t[\name].asString ++ if(held.isEmpty) { "" } { "(" ++ held.sort { |x, y| x >= y }.join ++ ")" }
 		};
+		// by pitch class: each tone where the system puts its ratio (the roles and the names stay the fifths')
+		tFifths = tOffsets;
+		if(byClass) { tOffsets = tFifths.collect { |offs| offs.collect { |o| system.interval(RLChordFit.ratioOf(o)) } } };
 	}
+
+	// The place a note is counted at: its place on the line of fifths, or its pitch class.
+	prKey { |n| ^if(byClass) { n[\pc] } { n[\tpc] + span } }
 
 	// The places a chord may start, and between each two of them what sounds: per tone (a place on the line
 	// of fifths), the time it sounds and what that time saves when the tone is a chord's; the lowest note.
 	prNotes {
 		var bounds = model[\bounds], measures = score.measures, barStarts = this.prBarStarts, mi = 0, s0 = 0, last = nil, ns;
-		notes = score.notes.select { |n| n[\tpc].notNil and: { n[\tpc].abs <= span } }.sort { |a, b| a[\onset] <= b[\onset] };
+		notes = score.notes.select { |n| if(byClass) { n[\pc].notNil } { n[\tpc].notNil and: { n[\tpc].abs <= span } } }.sort { |a, b| a[\onset] <= b[\onset] };
 		moves = this.prMoves;
 		times = Array.new;
 		places = Array.new;
@@ -219,7 +257,7 @@ RLChordFit {
 		sliceTotal = Array.fill(ns, 0.0);
 		sliceLow = Array.fill(ns) { [inf, nil] };
 		notes.do { |n, k|
-			var a = n[\onset], b = a + n[\dur], idx = n[\tpc] + span, c = bounds.count { |x| n[\dur] >= (x - 1e-9) }, mv = moves[k], m;
+			var a = n[\onset], b = a + n[\dur], idx = this.prKey(n), c = bounds.count { |x| n[\dur] >= (x - 1e-9) }, mv = moves[k], m;
 			while { ((s0 + 1) < ns) and: { times[s0 + 1] <= (a + 1e-9) } } { s0 = s0 + 1 };
 			m = s0;
 			while { (m < ns) and: { times[m] < (b - 1e-9) } } {
@@ -251,7 +289,7 @@ RLChordFit {
 			nT.do { |ti|
 				var offs = tOffsets[ti], roles = tRoles[ti], sum = 0.0, nIn = 0.0, pres = 0.0, bassRole = 4, id = (r * nT) + ti, v, t, on = false, prev;
 				offs.do { |o, x|
-					var idx = r + o, role = roles[x], c = if((idx >= 0) and: { idx < width }) { count[idx] } { 0 };
+					var idx = if(byClass) { (r + o) % width } { r + o }, role = roles[x], c = if((idx >= 0) and: { idx < width }) { count[idx] } { 0 };
 					if(c > 0) {
 						sum = sum + saving[idx];
 						nIn = nIn + c;
@@ -365,8 +403,17 @@ RLChordFit {
 		var nT = tOffsets.size, r = id.div(nT) - span, ti = id % nT, fifth = system.pitchInterval([3, 2]);
 		var order = tOffsets[ti].copy.sort { |a, b| ((a * 4) % 7) <= ((b * 4) % 7) }, tpcs = order.collect { |o| r + o };
 		var pcOf = { |tpc| system.pc(tpc * fifth) };
+		if(byClass) { ^this.prChordByClass(id, from, to, bits) };
 		^(onset: from, dur: to - from, mn: score.measureAt(from), root: pcOf.(r), pcs: tpcs.collect(pcOf), tpc: r, tpcs: tpcs,
 			type: tNames[ti], label: RLChordFit.spell(r) ++ " " ++ tNames[ti], cost: bits, id: id)
+	}
+
+	// The same by pitch class: the root is a pitch class, the tones from the root up by what they are in the chord.
+	prChordByClass { |id, from, to, bits|
+		var nT = tOffsets.size, r = id.div(nT), ti = id % nT;
+		var order = (0 .. tFifths[ti].size - 1).sort { |x, y| ((tFifths[ti][x] * 4) % 7) <= ((tFifths[ti][y] * 4) % 7) };
+		^(onset: from, dur: to - from, mn: score.measureAt(from), root: r, pcs: order.collect { |x| (r + tOffsets[ti][x]) % width },
+			type: tNames[ti], label: system.name(r).asString ++ " " ++ tNames[ti], cost: bits, id: id)
 	}
 
 	// Every chord for a span of time read alone, cheapest first: [[cost, id, false], ...].
@@ -374,7 +421,7 @@ RLChordFit {
 		var count = Array.fill(width, 0.0), saving = Array.fill(width, 0.0), keys = List.new, total = 0.0, base = 0.0, low = inf, lowKey = nil;
 		var bounds = model[\bounds];
 		notes.do { |nt, k|
-			var a = max(nt[\onset], from), b = min(nt[\onset] + nt[\dur], to), w = (b - a) * rate, idx = nt[\tpc] + span, c, mv = moves[k];
+			var a = max(nt[\onset], from), b = min(nt[\onset] + nt[\dur], to), w = (b - a) * rate, idx = this.prKey(nt), c, mv = moves[k];
 			if(w > (0.01 * rate)) {
 				c = bounds.count { |x| nt[\dur] >= (x - 1e-9) };
 				if(count[idx] <= 0) { keys.add(idx) };

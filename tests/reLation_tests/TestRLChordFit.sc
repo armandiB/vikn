@@ -19,6 +19,62 @@ TestRLChordFit : UnitTest {
 		^this.prScore(this.prBlock(0, 4, c) ++ this.prBlock(4, 4, f) ++ this.prBlock(8, 4, g7) ++ this.prBlock(12, 4, c))
 	}
 
+	// a score in another division, a key a step: rows [onset, dur, step]; its notes have no place on a line of fifths
+	prSteps { |steps, rows, bars = 4|
+		var sys = RLEDO(steps);
+		var notes = rows.collect { |r| (onset: r[0].asFloat, dur: r[1].asFloat, pitch: r[2], pc: sys.pc(r[2]), tpc: nil, staff: 1, mn: (r[0] / 4).floor.asInteger + 1) };
+		^RLScore(sys, notes, [], [], Array.fill(bars) { |i| [i + 1, i * 4.0, 4.0, "4/4"] },
+			IdentityDictionary[\tpc -> 0, \mode -> \major, \duration -> (bars * 4.0), \piece -> "test", \division -> steps])
+	}
+
+	test_a_tone_as_a_ratio {
+		this.assertEquals([0, 1, 4, -3, -1, -2, 5, 3, -4, 2].collect { |o| var r = RLChordFit.ratioOf(o); RLEDO(12).interval(r) }, [0, 7, 4, 3, 5, 10, 11, 9, 8, 2],
+			"in twelve steps every tone is where its fifths put it");
+		this.assertEquals(RLChordFit.ratioOf(4), [5, 4], "four fifths up: a major third");
+		this.assertEquals(RLEDO(22).interval(RLChordFit.ratioOf(4)), 7, "seven steps of 22 (four of its fifths are eight)");
+		this.assertEquals(RLEDO(22).interval(RLChordFit.ratioOf(-3)), 6, "its minor third: a fifth up and a major third down");
+		this.assertEquals(RLEDO(22).interval(RLChordFit.ratioOf(-2)), 18, "a minor seventh: two fifths down");
+		this.assertEquals(RLEDO(19).interval(RLChordFit.ratioOf(4)), (4 * 11) % 19, "in 19 steps a major third is four fifths, as in twelve");
+	}
+
+	test_by_pitch_class_in_another_division {
+		// 22 steps: a major triad is 0 7 13, a minor one 0 6 13; the reader placed by fifths could not see them
+		var major = { |on, root| [0, 7, 13].collect { |s, i| [on, 4, 44 + root + s + (22 * i.min(1))] } };
+		var minor = { |on, root| [0, 6, 13].collect { |s, i| [on, 4, 44 + root + s + (22 * i.min(1))] } };
+		var fit = RLChordFit(this.prSteps(22, major.(0, 0) ++ major.(4, 13) ++ minor.(8, 4) ++ major.(12, 0)));
+		this.assert(fit.byClass, "a score in another division whose notes are not spelled is read by pitch class");
+		this.assertEquals(fit.chords.collect { |c| c[\type] }, ["M", "M", "m", "M"], "the triads of 22 steps: major, major, minor, major");
+		this.assertEquals(fit.chords.collect { |c| c[\root] }, [0, 13, 4, 0], "their roots, pitch classes of 22");
+		this.assertEquals(fit.chords[0][\pcs], [0, 7, 13], "the tones from the root up");
+		this.assertEquals(fit.chords[2][\pcs], [4, 10, 17], "a minor triad's");
+		this.assertEquals(fit.chords[1][\label], "13 M", "named by its pitch class");
+		// 15 steps: three circles of fifths, no one line of them: a minor triad is 0 4 9
+		fit = RLChordFit(this.prSteps(15, [0, 4, 9].collect { |s| [0, 4, 32 + s] } ++ [0, 5, 9].collect { |s| [4, 4, 30 + 3 + s] }, 2));
+		this.assertEquals(fit.chords.collect { |c| c[\type] }, ["m", "M"], "the triads of 15 steps");
+		this.assertEquals(fit.chords.collect { |c| c[\pcs] }, [[2, 6, 11], [3, 8, 12]], "their tones");
+	}
+
+	test_a_spelled_score_in_another_division_keeps_its_fifths {
+		// 17 steps: a triad's third is four fifths up (6 steps, 424 cents); 5/4 would be 5 steps. Spelled notes
+		// are read on the line of fifths unless told otherwise, and by ratio the same notes are no major triad
+		var sys = RLEDO(17), rows = [[34, 0], [34 + 6, 4], [34 + 10, 1], [51, 0]];
+		var notes = rows.collect { |r| (onset: 0.0, dur: 4.0, pitch: r[0], pc: sys.pc(r[0]), tpc: r[1], staff: 1, mn: 1) };
+		var score = RLScore(sys, notes, [], [], [[1, 0.0, 4.0, "4/4"]], IdentityDictionary[\tpc -> 0, \mode -> \major, \duration -> 4.0, \piece -> "test", \division -> 17]);
+		var fifths = RLChordFit(score), ratios = RLChordFit(score, nil, nil, 8, 4, true);
+		this.assert(fifths.byClass.not, "spelled notes: the line of fifths");
+		this.assertEquals(fifths.chords.collect { |c| [c[\root], c[\pcs], c[\type]] }, [[0, [0, 6, 10], "M"]], "a major triad of 17 steps, its third four fifths up");
+		this.assertEquals(ratios.chords.first[\pcs], [0, 5, 10], "placed by ratio the triad has a third of 5 steps, which no note sounds");
+		this.assert(fifths.cost < ratios.cost, "and the notes cost less the way the piece means them");
+	}
+
+	test_by_pitch_class_in_twelve_notes {
+		var score = this.prCadence, spelled = RLChordFit(score), classes = RLChordFit(score, nil, nil, 8, 4, true);
+		this.assert(spelled.byClass.not, "twelve notes spelled are read on the line of fifths");
+		this.assertEquals(classes.chords.collect { |c| [c[\root], c[\pcs], c[\type]] }, spelled.chords.collect { |c| [c[\root], c[\pcs], c[\type]] },
+			"by pitch class the same chords, where spelling does not decide");
+		this.assertEquals(classes.chords.collect { |c| c[\label] }, ["C M", "F M", "G Mm7", "C M"], "named by their pitch classes' names");
+	}
+
 	test_block_chords {
 		var score = this.prCadence, fit = RLChordFit(score), read;
 		this.assertEquals(this.prLabels(fit), ["C M", "F M", "G Mm7", "C M"], "four chords, a bar each");
