@@ -35,6 +35,30 @@ argument:: maxSpan
 The longest span tried under one chord, in quarter notes; a longer chord comes out as spans in a row, joined: the second pays for going on, not for a new chord, and the programme keeps, at each place, the readings that end on each chord worth going on from, so that the reading is the cheapest one exactly.
 argument:: rate
 How many notes' worth of evidence a quarter note of sound is. The one number not counted but chosen: 4 to 6 gave the most of the analysts' roots on three first movements of Beethoven; the best value differs from movement to movement.
+argument:: byClass
+true: a tone is a pitch class of the score's system, not a place on the line of fifths, and each kind of chord is placed in that system by ratio (link::#*ratioOf::): a tone four fifths above its root is a major third, 5/4, wherever the division puts 5/4 (in 22 steps, 7 steps, which is nine fifths). So counts made on twelve notes read a division where thirds are not stacks of fifths, or one with several circles of fifths. What is lost is spelling. false: on the line of fifths. nil: by pitch class only for a score in another division whose notes are not spelled, or when the model has a kind of chord given in steps.
+
+A kind of chord of the model may be given as steps of the system from its root (code::\steps:: in place of code::\offsets::, code::[0, 5, 12, 15]::): a tuning's own chord, which no count on twelve notes holds. It is read by pitch class; its tones from the root up stand as root, third, fifth and seventh for what the model says of those.
+
+METHOD:: learning
+A reading by pitch class with kinds of chord of the piece's own, each kept only if it pays for itself.
+argument:: score
+An link::Classes/RLScore::.
+argument:: model
+nil or a counted model: its kinds stay, their chances scaled down by the shares of the kinds kept.
+argument:: candidates
+code::[(steps: [0, 5, 12, 15], p: 0.3, name: "m6"), ...]::, the likeliest first: steps from the root, the kind's share of the chords, a name (optional: its steps). HomewareSC's code::Math/Category_Theory/fit/score_kinds.py:: finds them in a piece: its commonest sets of three tones or more.
+argument:: grain
+argument:: maxSpan
+argument:: rate
+As for link::#*new::.
+returns:: The cheapest reading. Each candidate in turn is added and stays when the notes then cost less by more than the kind costs to say (link::#*kindCost::). Its model's code::\learned:: names the kinds kept; link::#-owed:: is what they cost, link::#-total:: the reading with it, to set beside a reading made without them. With none kept it is the plain reading by pitch class.
+
+METHOD:: kindCost
+What a kind of chord of code::size:: tones costs to say in a division of code::steps::, in bits: how many tones it has, which ones beside its root, and how often it comes (to one part in thirty-two).
+
+METHOD:: ratioOf
+A tone some fifths from its root as a just ratio code::[numerator, denominator]::: the shortest way to it by fifths and major thirds (4: 5/4, -3: 6/5, -2: 16/9, 5: 15/8).
 
 METHOD:: readModel
 A model counted by HomewareSC's code::Math/Category_Theory/fit/dcml_notes.py::: how much of their time notes are tones of their chord (by their length, and by how they move: a short note that comes and goes by step is a passing note half the time, one that leaps is a tone of the chord nearly always), how often a chord sounds its root, third, fifth and seventh, what its lowest note is, where in the bar chords start, and the kinds of chord with their frequencies. A model without the table by motion (code::\motion::) prices a note by its length alone.
@@ -63,6 +87,15 @@ The chords, as link::Classes/RLFit:: takes them. A chord ends where its last not
 
 METHOD:: cost
 The reading's cost, in bits with a counted model.
+
+METHOD:: owed
+What the kinds of chord of the piece's own cost to say, in bits (0 when the model has none: link::#*learning::).
+
+METHOD:: total
+The reading's cost with what it owes.
+
+METHOD:: byClass
+Whether the tones are pitch classes (link::#*new::).
 
 METHOD:: times
 The places a chord may start, and the end.

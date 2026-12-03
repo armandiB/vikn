@@ -67,6 +67,36 @@ TestRLChordFit : UnitTest {
 		this.assert(fifths.cost < ratios.cost, "and the notes cost less the way the piece means them");
 	}
 
+	test_a_kind_of_chord_given_in_steps {
+		// 20 steps rest on a minor triad with a major sixth, 0 5 12 15: no kind counted on twelve notes
+		var model = RLChordFit.defaultModel.copy, chord = { |on, root| [0, 5, 12, 15].collect { |s, i| [on, 4, 40 + root + s] } }, fit, plain;
+		var score = this.prSteps(20, chord.(0, 0) ++ chord.(4, 5) ++ chord.(8, 0), 3);
+		model[\types] = model[\types] ++ [IdentityDictionary[\name -> "m6", \steps -> #[0, 5, 12, 15], \p -> 0.3]];
+		fit = RLChordFit(score, model);
+		plain = RLChordFit(score);
+		this.assert(fit.byClass, "a model with a kind in steps is read by pitch class");
+		this.assertEquals(fit.chords.collect { |c| [c[\root], c[\pcs], c[\type]] }, [[0, [0, 5, 12, 15], "m6"], [5, [5, 10, 17, 0], "m6"], [0, [0, 5, 12, 15], "m6"]],
+			"the tuning's own chord, its root the lowest note, its tones from the root up");
+		this.assert(fit.cost < plain.cost, "and the notes cost less with it than with the kinds of twelve notes");
+		this.assertException({ RLChordFit(this.prCadence, model, nil, 8, 4, false) }, Error, "on the line of fifths a kind in steps is refused");
+	}
+
+	test_kinds_learned_when_they_pay {
+		// the same chord eight times: said once it pays for itself; a kind that never sounds does not
+		var chord = { |on, root| [0, 5, 12, 15].collect { |s, i| [on, 4, 40 + root + s] } };
+		var score = this.prSteps(20, 8.collect { |i| chord.(i * 4, #[0, 5, 0, 12, 5, 0, 17, 0][i]) }.flatten(1), 8);
+		var plain = RLChordFit(score), fit, none;
+		fit = RLChordFit.learning(score, nil, [(steps: #[0, 5, 12, 15], p: 0.3), (steps: #[0, 1, 2], p: 0.2, name: "cluster")]);
+		none = RLChordFit.learning(score, nil, [(steps: #[0, 1, 2], p: 0.2)]);
+		this.assertEquals(fit.model[\learned], ["0 5 12 15"], "the chord the piece rests on is kept, the one it never sounds is not");
+		this.assertFloatEquals(fit.owed, RLChordFit.kindCost(4, 20), "what it costs to say is owed", 1e-9);
+		this.assertFloatEquals(RLChordFit.kindCost(4, 20), 20.log2 + 969.log2 + 5, "its size, its three other tones among nineteen, its share", 1e-9);
+		this.assert(fit.total < plain.cost, "and the reading with it is the shorter, what is owed counted");
+		this.assert(fit.chords.every { |c| c[\type] == "0 5 12 15" }, "every chord is read as that kind");
+		this.assertEquals(none.model[\learned], [], "nothing kept when nothing pays");
+		this.assertFloatEquals(none.total, plain.cost, "then it is the plain reading by pitch class", 1e-9);
+	}
+
 	test_by_pitch_class_in_twelve_notes {
 		var score = this.prCadence, spelled = RLChordFit(score), classes = RLChordFit(score, nil, nil, 8, 4, true);
 		this.assert(spelled.byClass.not, "twelve notes spelled are read on the line of fifths");

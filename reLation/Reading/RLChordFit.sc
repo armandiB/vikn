@@ -40,13 +40,20 @@
 // only for a score in another division whose notes are not spelled (several circles of fifths); where they are,
 // the two ways are two readings (in 17 steps a triad's third is four fifths, 424 cents, not the 5/4 of 353), and
 // which one a piece means is for its notes to say: the cheaper (HomewareSC's score_fit.scd tries both).
+//
+// A kind of chord may also be given as steps of the score's system from its root (\steps in place of \offsets:
+// [0, 5, 12, 15], the minor triad with a major sixth that twenty notes rest on): a tuning's own chords, which
+// no count on twelve notes holds, learned from a piece (HomewareSC's score_kinds.py) or given by hand. Such a
+// kind is read by pitch class; its tones from the root up stand as its root, third, fifth and seventh for what
+// the model says of those (which tones sound, which is the lowest). RLChordFit.learning(score, model, candidates)
+// keeps, of such kinds, those that pay for themselves: the notes cost less with one by more than it costs to say.
 
 RLChordFit {
 	classvar <defaultModel;
 	var <score, <model, <grain, <maxSpan, <rate, <system, <chords, <cost, <times;
 	var tOffsets, tRoles, tIn, tOut, tBits, tNames, cin, cout, presentBits, absentBits, bassBits, rootBits, startBits, stayBits;
 	var notes, moves, places, stayCum, sliceKeys, sliceWeights, sliceSavings, sliceBase, sliceTotal, sliceLow, span = 24, width;
-	var <byClass, tFifths;
+	var <byClass, tFifths, tStepped;
 
 	*initClass {
 		defaultModel = IdentityDictionary[
@@ -77,6 +84,47 @@ RLChordFit {
 	// byClass: tones as pitch classes and kinds placed by ratio (above); nil: so for a score in another division
 	// whose notes have no place on a line of fifths.
 	*new { |score, model, grain, maxSpan = 8, rate = 4, byClass| ^super.new.prInit(score, model, grain, maxSpan, rate, byClass) }
+
+	// A reading by pitch class with kinds of chord of the piece's own, each kept only if it pays for itself.
+	// candidates: [(steps: [0, 5, 12, 15], p: 0.3, name: "m6"), ...], the likeliest first (\p: the kind's share of
+	// the chords; \name optional). Each in turn is added to the model's kinds (which give it their place: their
+	// chances are scaled down by the shares kept) and stays when the notes then cost less by more than what the
+	// kind costs to say (RLChordFit.kindCost). The reading answered is the cheapest; its model's \learned names
+	// the kinds kept and \learned_cost is what they cost to say: `owed`, which the reading owes beside one made
+	// without them (`total`). With none kept it is the plain reading by pitch class.
+	*learning { |score, model, candidates, grain, maxSpan = 8, rate = 4|
+		var base = model ? defaultModel, sum = base[\types].sum { |t| t[\p] }, kept = [], owed = 0, best, build;
+		build = { |kinds|
+			var mass = kinds.sum { |k| k[\p] }.min(0.9), m = base.copy;
+			m[\types] = base[\types].collect { |t| var c = t.copy; c[\p] = t[\p] / sum * (1 - mass); c } ++ kinds;
+			m[\learned] = kinds.collect { |k| k[\name] };
+			m[\learned_cost] = kinds.sum { |k| k[\cost] };
+			this.new(score, m, grain, maxSpan, rate, true)
+		};
+		best = build.([]);
+		candidates.do { |k|
+			var steps = k[\steps].asArray.collect { |s| s.asInteger % best.system.steps }.asSet.asArray.sort;
+			var kind = IdentityDictionary[\name -> (k[\name] ? steps.join(" ")).asString, \steps -> steps, \p -> (k[\p] ? 0.1),
+				\cost -> this.kindCost(steps.size, best.system.steps)];
+			var trial = if(steps.size >= 2 and: { steps.includes(0) }) { build.(kept ++ [kind]) };
+			if(trial.notNil and: { (trial.cost + owed + kind[\cost]) < (best.cost + owed) }) {
+				kept = kept ++ [kind]; owed = owed + kind[\cost]; best = trial
+			};
+		};
+		^best
+	}
+
+	// What a kind of chord of `size` tones costs to say in a division of `steps`, in bits: how many tones it has,
+	// which ones beside its root, and how often it comes (to one part in thirty-two).
+	*kindCost { |size, steps = 12|
+		var ways = 1.0;
+		(size - 1).max(0).do { |x| ways = ways * (steps - size + x + 1) / (x + 1) };
+		^steps.log2 + ways.max(1).log2 + 5
+	}
+
+	// What the kinds of chord of the piece's own cost to say (0 when the model has none), and the reading with it.
+	owed { ^model[\learned_cost] ? 0 }
+	total { ^cost + this.owed }
 
 	// A tone some fifths from its root as a just ratio [numerator, denominator]: the shortest way to it by fifths
 	// (3/2) and major thirds (5/4), a third counting for four fifths: 4 -> 5/4, -3 -> 6/5 (a fifth up, a third
@@ -178,8 +226,10 @@ RLChordFit {
 	prInit { |sc, md, gr, ms, rt, bc|
 		score = sc;
 		system = sc.system;
-		byClass = bc ?? { sc.info[\division].notNil and: { sc.notes.any { |n| n[\tpc].notNil }.not } };
 		model = md ? defaultModel;
+		byClass = bc ?? {
+			model[\types].any { |t| t[\steps].notNil } or: { sc.info[\division].notNil and: { sc.notes.any { |n| n[\tpc].notNil }.not } }
+		};
 		grain = gr ?? { model[\grain] ? 0.5 };
 		maxSpan = ms;
 		rate = rt;
@@ -202,8 +252,13 @@ RLChordFit {
 		rootBits = system.steps.log2;
 		startBits = change.collect { |p| bits.(p) };
 		stayBits = change.collect { |p| bits.(1 - p) };
-		tOffsets = kinds.collect { |t| t[\offsets].asArray.collect(_.asInteger) };
-		tRoles = tOffsets.collect { |offs| offs.collect { |o| RLChordFit.role(o) } };
+		// a kind given in steps of the system (\steps): its tones from the root up, the root first
+		tStepped = kinds.collect { |t| t[\offsets].isNil };
+		if(tStepped.includes(true) and: { byClass.not }) { Error("RLChordFit: a kind of chord given in steps is read by pitch class (byClass)").throw };
+		tOffsets = kinds.collect { |t, i|
+			if(tStepped[i]) { t[\steps].asArray.collect { |s| s.asInteger % system.steps }.asSet.asArray.sort } { t[\offsets].asArray.collect(_.asInteger) }
+		};
+		tRoles = tOffsets.collect { |offs, i| offs.collect { |o, x| if(tStepped[i]) { if(x < 4) { x } } { RLChordFit.role(o) } } };
 		tIn = tOffsets.collect { |offs| offs.size.log2 };
 		tOut = tOffsets.collect { |offs| (system.steps - offs.size).max(1).log2 };
 		tBits = kinds.collect { |t| bits.(t[\p] / total) };
@@ -211,12 +266,14 @@ RLChordFit {
 		// "M(64)" is the six-four over a root, not the triad of that name
 		tNames = kinds.collect { |t, i|
 			var figures = IdentityDictionary[-1 -> "4", 3 -> "6", -4 -> "b6", 2 -> "2", -5 -> "b2", 6 -> "#4"], held;
-			held = tOffsets[i].select { |o| RLChordFit.role(o).isNil }.collect { |o| figures[o] ? o.asString };
+			held = if(tStepped[i]) { [] } { tOffsets[i].select { |o| RLChordFit.role(o).isNil }.collect { |o| figures[o] ? o.asString } };
 			t[\name].asString ++ if(held.isEmpty) { "" } { "(" ++ held.sort { |x, y| x >= y }.join ++ ")" }
 		};
 		// by pitch class: each tone where the system puts its ratio (the roles and the names stay the fifths')
 		tFifths = tOffsets;
-		if(byClass) { tOffsets = tFifths.collect { |offs| offs.collect { |o| system.interval(RLChordFit.ratioOf(o)) } } };
+		if(byClass) {
+			tOffsets = tFifths.collect { |offs, i| if(tStepped[i]) { offs } { offs.collect { |o| system.interval(RLChordFit.ratioOf(o)) } } }
+		};
 	}
 
 	// The place a note is counted at: its place on the line of fifths, or its pitch class.
@@ -411,7 +468,9 @@ RLChordFit {
 	// The same by pitch class: the root is a pitch class, the tones from the root up by what they are in the chord.
 	prChordByClass { |id, from, to, bits|
 		var nT = tOffsets.size, r = id.div(nT), ti = id % nT;
-		var order = (0 .. tFifths[ti].size - 1).sort { |x, y| ((tFifths[ti][x] * 4) % 7) <= ((tFifths[ti][y] * 4) % 7) };
+		var order = if(tStepped[ti]) { (0 .. tFifths[ti].size - 1) } {
+			(0 .. tFifths[ti].size - 1).sort { |x, y| ((tFifths[ti][x] * 4) % 7) <= ((tFifths[ti][y] * 4) % 7) }
+		};
 		^(onset: from, dur: to - from, mn: score.measureAt(from), root: r, pcs: order.collect { |x| (r + tOffsets[ti][x]) % width },
 			type: tNames[ti], label: system.name(r).asString ++ " " ++ tNames[ti], cost: bits, id: id)
 	}
