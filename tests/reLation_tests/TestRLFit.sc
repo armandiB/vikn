@@ -299,7 +299,11 @@ TestRLFit : UnitTest {
 		piece = this.prIn(up, [0, 3, 4, 0, 5, 1, 4, 0]);
 		plain = RLFit(piece, r);
 		fit = RLFit(piece, r, RLFit.handModel((circles: true)));
-		this.assertEquals(plain.states.count { |st| st[\kind] == \region } * 3, fit.states.count { |st| st[\kind] == \region }, "three times the regions");
+		// a circle of five tones comes round within the span: each of the 15 tonics is one region a mode, not three
+		this.assertEquals(fit.states.count { |st| st[\kind] == \region }, 30, "every tonic once, major and minor");
+		this.assertEquals(fit.states.select { |st| st[\kind] == \region }.collect { |st| r.tonicOf(st[\region]) }.asSet.size, 15, "all fifteen tonics");
+		this.assertEquals(r.regions(7, nil, true).select { |x| (x[2] ? 0) == 0 }.collect { |x| x[0] }.asSet.asArray.sort, [-2, -1, 0, 1, 2], "the fifths nearest the tonic");
+		this.assertEquals(RLRegions(RLEDO(24)).regions(7, nil, true).size, 2 * 30, "a circle of twelve tones keeps its span");
 		this.assertEquals(fit.segments.collect { |s| s[\region] }, [[0, \major, 1]], "a piece in the major key a step above the tonic: read there");
 		this.assertEquals(fit.segments[0][\numerals], ["I", "IV", "V", "I", "vi", "ii", "V", "I"], "its chords the key's own");
 		this.assertEquals(fit.title(fit.segments[0]), "1 major", "its title");

@@ -156,9 +156,17 @@ RLRegions {
 	// Every region whose tonic is at most span fifths from the central one, flat side first: major and minor, or
 	// the modes named (\major, \minor, \mixolydian, \dorian ...: RLScale.modes). everyCircle: the same regions on
 	// each of the system's circles of fifths, the central tonic's first ([fifths, mode, circle] on the others).
+	// A circle of few tones (5 in 15 and 20 steps, 7 in 14 and 21) comes round within the span, and a tonic
+	// would be several regions, each with another name: there each tonic is one region, the fifths nearest the
+	// central one (a circle of twelve keeps its two names of a tone, as on the chart: G sharp, A flat).
 	regions { |span = 7, modes, everyCircle = false|
-		var list = modes ? #[\major, \minor];
-		var one = Array.series((2 * span) + 1, span.neg).collect { |f| list.collect { |m| [f, m] } }.flatten(1);
+		var list = modes ? #[\major, \minor], length, fifths, one;
+		fifths = Array.series((2 * span) + 1, span.neg);
+		if(everyCircle and: { this.circles > 1 }) {
+			length = system.steps div: this.circles;
+			if(((2 * span) + 1) >= (2 * length)) { fifths = Array.series(length, ((length - 1) div: 2).neg) };
+		};
+		one = fifths.collect { |f| list.collect { |m| [f, m] } }.flatten(1);
 		if(everyCircle.not or: { this.circles < 2 }) { ^one };
 		^one ++ Array.series(this.circles - 1, 1).collect { |c| one.collect { |r| r ++ [c] } }.flatten(1)
 	}
