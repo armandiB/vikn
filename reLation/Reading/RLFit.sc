@@ -30,12 +30,14 @@
 //                    of a reading is then the length of its description, and a passage is in a key when saying
 //                    so is shorter than not. Count the model on other pieces than the one read.
 //
-// Two more contexts, each only with a model that asks for it (tried since Dec 11 2026, not a default):
+// Three more entries, each only with a model that asks for it (tried since Dec 11 2026, not a default):
+//   \division: true  in a division of N steps a foreign chord and a first triad cost log2 of N / 12 more: the
+//                    counted models name them among twelve roots. Nothing in twelve notes. The two below ask
+//                    for it as well, so that readings made with any of the three are priced alike.
 //   \nokey: true     a third context, no key: every chord named outright, one of the division's roots and six
 //                    types (log2 of 6 N bits: what a counted model adds to a foreign chord in twelve notes,
 //                    log2 72). A stretch outside every key is then a passage of its own, not a key that holds
-//                    foreign chords. In a division of N steps a foreign chord and a first triad also cost log2
-//                    of N / 12 more: the counted models name them among twelve roots.
+//                    foreign chords.
 //   \circles: true   where the fifth does not reach every tone of a division (14, 15, 20, 21, 24 steps), the
 //                    regions of every circle of fifths (RLRegions:circles), not of the central tonic's alone.
 //                    A region of another circle is distant (class 5), and a change to a distant region costs
@@ -147,7 +149,9 @@ RLFit {
 		c[\again] !? { |x| model[\again] = x };
 		// a seventh as a tone added to the triad: only when asked ((added: true))
 		c[\added] !? { |x| model[\added] = x };
-		// a context of no key, the regions of every circle of fifths: only when asked ((nokey: true), (circles: true))
+		// a chord named among the division's roots, a context of no key, the regions of every circle of fifths:
+		// only when asked ((division: true), (nokey: true), (circles: true))
+		c[\division] !? { |x| model[\division] = x };
 		c[\nokey] !? { |x| model[\nokey] = x };
 		c[\circles] !? { |x| model[\circles] = x };
 		model[\unit] = "hand-set";
@@ -218,17 +222,18 @@ RLFit {
 		this.prSurprises;
 	}
 
-	// What the model asks for beyond keys and triads (\nokey, \circles), in a division of the octave: what naming
-	// a chord outright costs, and what a chord named among twelve roots costs more among N.
+	// What the model asks for beyond keys and triads (\division, \nokey, \circles), in a division of the octave:
+	// what a chord named among twelve roots costs more among N, and what naming a chord outright costs. The
+	// last two ask for the first as well, so that readings made with any of the three are priced alike.
 	prAsked {
 		var edo = system.isKindOf(RLEDO) and: { system.isKindOf(RLScale).not } and: { system.steps.isInteger };
 		foreignKind = if(costs[\forms] == true) { 15 } { 8 };
 		noKey = edo and: { costs[\nokey] == true };
 		everyCircle = edo and: { costs[\circles] == true } and: { regions.circles > 1 };
-		if(noKey) {
-			nameCost = (6 * system.steps).log2;
+		if(edo and: { (costs[\division] == true) or: { costs[\nokey] == true } or: { costs[\circles] == true } }) {
 			divisionMore = (system.steps / 12).log2;
 		};
+		if(noKey) { nameCost = (6 * system.steps).log2 };
 	}
 
 	// A chord written again: the root and the tones of the chord before (another inversion, a repetition). With a

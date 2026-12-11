@@ -305,7 +305,14 @@ TestRLFit : UnitTest {
 		this.assertEquals(fit.title(fit.segments[0]), "1 major", "its title");
 		this.assert(fit.cost < plain.cost, "cheaper than any reading on the central circle");
 		this.assertEquals(fit.data[\states].detect { |st| st[\region] == [0, "major", 1] }[\tonic], 1, "as data: the region with its circle");
+		// the entries price a chord alike (each asks for \division): a reading that may use more contexts is
+		// never the dearer one; and a chord named among 15 roots is dearer than among twelve
+		this.assert(RLFit(piece, r, RLFit.handModel((circles: true, nokey: true))).cost <= (fit.cost + 1e-9), "both contexts: no dearer than the circles alone");
+		this.assert(RLFit(piece, r, RLFit.handModel((circles: true, nokey: true))).cost <= (RLFit(piece, r, RLFit.handModel((nokey: true))).cost + 1e-9), "nor than no key alone");
+		this.assert(RLFit(piece, r, RLFit.handModel((division: true))).cost >= (plain.cost - 1e-9), "named among 15 roots: no cheaper than among twelve");
 		twelve = this.prIn(RLScale.major(RLEDO(12)), [0, 3, 4, 0]);
+		this.assertFloatEquals(RLFit(twelve ++ [(pcs: [1, 6, 10], root: 1, onset: 4, dur: 1)], RLRegions(RLEDO(12)), RLFit.handModel((division: true))).cost,
+			RLFit(twelve ++ [(pcs: [1, 6, 10], root: 1, onset: 4, dur: 1)], RLRegions(RLEDO(12))).cost, "in twelve notes \\division changes nothing");
 		this.assertEquals(RLFit(twelve, RLRegions(RLEDO(12)), RLFit.handModel((circles: true))).states.size, RLFit(twelve, RLRegions(RLEDO(12))).states.size,
 			"twelve notes have one circle: nothing more");
 	}
