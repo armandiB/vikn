@@ -120,19 +120,33 @@ RLRegions {
 	}
 
 	// The class of a region seen from another (both from the central tonic), from the central one, and its name there.
+	// Two regions on two circles of fifths (below) are distant, and the chart has no name for one from the other.
 	relation { |from, to|
 		var a = this.region(from), b = this.region(to);
+		if((a[2] ? 0) != (b[2] ? 0)) { ^5 };
 		^this.class.classBetween(a[1], b[0] - a[0], b[1])
 	}
 	classOf { |region| ^this.relation(this.central, region) }
 	nameOf { |region, from|
 		var a = this.region(from ? this.central), b = this.region(region);
+		if((a[2] ? 0) != (b[2] ? 0)) { ^nil };
 		^this.class.nameBetween(a[1], b[0] - a[0], b[1])
 	}
 
-	// A region's tonic as a pitch class of the system, and its scale.
+	// The circles of fifths of the system: in a division of the octave whose fifth does not reach every tone (14,
+	// 15, 20, 21, 24 steps), the tones a chain of fifths reaches from one of them are one circle among several,
+	// each the one before a step of the division higher (the cosets of what the fifth generates). 1 elsewhere.
+	circles {
+		^if(system.isKindOf(RLEDO) and: { system.isKindOf(RLScale).not } and: { system.steps.isInteger }) {
+			system.steps.gcd(system.interval([3, 2]).asInteger)
+		} { 1 }
+	}
+
+	// A region's tonic as a pitch class of the system, and its scale. A region on another circle of fifths than
+	// the central tonic's is [fifths, mode, circle]: its tonic that many steps of the division higher.
 	tonicOf { |region|
-		^system.pcAdd(tonic, system.pcScale(system.interval([3, 2]), this.region(region)[0]))
+		var r = this.region(region), t = system.pcAdd(tonic, system.pcScale(system.interval([3, 2]), r[0]));
+		^if((r[2] ? 0) == 0) { t } { system.pcAdd(t, r[2]) }
 	}
 	scale { |region|
 		var r = this.region(region), t = this.tonicOf(r);
@@ -140,10 +154,13 @@ RLRegions {
 	}
 
 	// Every region whose tonic is at most span fifths from the central one, flat side first: major and minor, or
-	// the modes named (\major, \minor, \mixolydian, \dorian ...: RLScale.modes).
-	regions { |span = 7, modes|
+	// the modes named (\major, \minor, \mixolydian, \dorian ...: RLScale.modes). everyCircle: the same regions on
+	// each of the system's circles of fifths, the central tonic's first ([fifths, mode, circle] on the others).
+	regions { |span = 7, modes, everyCircle = false|
 		var list = modes ? #[\major, \minor];
-		^Array.series((2 * span) + 1, span.neg).collect { |f| list.collect { |m| [f, m] } }.flatten(1)
+		var one = Array.series((2 * span) + 1, span.neg).collect { |f| list.collect { |m| [f, m] } }.flatten(1);
+		if(everyCircle.not or: { this.circles < 2 }) { ^one };
+		^one ++ Array.series(this.circles - 1, 1).collect { |c| one.collect { |r| r ++ [c] } }.flatten(1)
 	}
 
 	// The context of modes: these regions (every mode when none is named) under the three relations of

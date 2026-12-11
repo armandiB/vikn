@@ -99,12 +99,15 @@ Seen from the central tonic.
 METHOD:: nameOf
 
 METHOD:: tonicOf
-A region's tonic as a pitch class of the system.
+A region's tonic as a pitch class of the system. A region on another circle of fifths than the central tonic's is code::[fifths, mode, circle]::: its tonic that many steps of the division higher.
 METHOD:: scale
 Its link::Classes/RLScale::.
 
+METHOD:: circles
+How many circles of fifths the system has: in a division of the octave whose fifth does not reach every tone (14, 15, 20, 21, 24 steps), the tones a chain of fifths reaches from one of them are one circle among several (the cosets of what the fifth generates). 1 elsewhere. Two regions on two circles are distant (link::#-relation:: 5) and the chart has no name for one from the other.
+
 METHOD:: regions
-Every region within code::span:: fifths of the tonic: major and minor, or the code::modes:: named.
+Every region within code::span:: fifths of the tonic: major and minor, or the code::modes:: named. code::everyCircle:: code::true::: the same regions on each of the system's circles of fifths, the central tonic's first.
 
 METHOD:: context
 The context of modes as an link::Classes/RLRelationContext::: the regions within code::span:: fifths (every mode when none is named) under R, S and T. Its graph gives the distances (link::#*steps::, away from the span's edge); a piece's regions are a walk on it.

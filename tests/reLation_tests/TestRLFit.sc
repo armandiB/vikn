@@ -269,6 +269,47 @@ TestRLFit : UnitTest {
 		this.assertEquals(fit.states.detect { |st| st[\region] == [0, \minor] }[\scale].alternates, RLScale.minor(edo, 0).alternates, "the minor keeps its own two");
 	}
 
+	test_a_stretch_in_no_key {
+		// a model that asks for it ((nokey: true)) has a third context: chords that no key holds, each named
+		// outright. Here whole-tone chords on two roots, foreign to every key and no triad; a foreign chord dear.
+		var edo = RLEDO(12), r = RLRegions(edo), c = RLScale.major(edo), keyed = this.prIn(c, [0, 3, 4, 0, 5, 1, 4, 0]);
+		var whole = Array.fill(30) { |i| (pcs: Array.series(6, i % 2, 2), root: i % 2, onset: 8 + i, dur: 1) };
+		var model = RLFit.handModel((foreign: 12, nokey: true));
+		var plain = RLFit(keyed ++ whole, r, RLFit.handModel((foreign: 12))), fit = RLFit(keyed ++ whole, r, model);
+		this.assertEquals(plain.states.any { |st| st[\kind] == \free }, false, "not offered unless the model asks");
+		this.assertEquals(fit.segments.collect { |s| [s[\first], s[\last], s[\kind]] }, [[0, 7, \region], [8, 37, \free]], "with it: C major, then no key");
+		this.assertEquals(fit.title(fit.segments[1]), "no key", "its title");
+		this.assertFloatEquals(fit.segments[1][\cost], (30 * 72.log2) + model[\context], "each chord one of 12 roots and 6 types, and the change into it");
+		this.assert(fit.cost < plain.cost, "the shorter reading");
+		this.assertEquals(fit.data[\chords][8][\kind], "named", "a chord there is named, not foreign");
+		this.assertEquals(fit.data[\passages][1][\kind], "free", "as data");
+		this.assertEquals(fit.segments[1][\numerals].keep(3), ["C", "C#", "C"], "its chords by their roots");
+		this.assertEquals(RLFit(keyed, r, model).segments.collect { |s| s[\kind] }, [\region], "a piece in a key stays in it");
+		this.assert(RLFit.choosing(keyed ++ whole, r, model).segments.size == 2, "the same with the passage choosing");
+	}
+
+	test_regions_on_every_circle_of_fifths {
+		// 15 steps: the fifth (9 steps) reaches 5 of the 15 tones, so there are three circles of fifths, and the
+		// keys round a tonic have the tonics of one. A model that asks for it ((circles: true)) has them all.
+		var edo = RLEDO(15), r = RLRegions(edo), up = RLScale.major(edo, 1), piece, plain, fit, twelve;
+		this.assertEquals([r.circles, RLRegions(RLEDO(12)).circles, RLRegions(RLEDO(19)).circles, RLRegions(RLEDO(20)).circles], [3, 1, 1, 4], "how many circles");
+		this.assertEquals([r.regions(1).size, r.regions(1, nil, true).size], [6, 18], "the regions of one circle, of every circle");
+		this.assertEquals(r.tonicOf([1, \major, 2]), 11, "a fifth up (9 steps) on the circle two steps higher");
+		this.assertEquals([r.relation([0, \major], [0, \major, 1]), r.nameOf([0, \major, 1])], [5, nil], "another circle is distant, and has no name on the chart");
+		piece = this.prIn(up, [0, 3, 4, 0, 5, 1, 4, 0]);
+		plain = RLFit(piece, r);
+		fit = RLFit(piece, r, RLFit.handModel((circles: true)));
+		this.assertEquals(plain.states.count { |st| st[\kind] == \region } * 3, fit.states.count { |st| st[\kind] == \region }, "three times the regions");
+		this.assertEquals(fit.segments.collect { |s| s[\region] }, [[0, \major, 1]], "a piece in the major key a step above the tonic: read there");
+		this.assertEquals(fit.segments[0][\numerals], ["I", "IV", "V", "I", "vi", "ii", "V", "I"], "its chords the key's own");
+		this.assertEquals(fit.title(fit.segments[0]), "1 major", "its title");
+		this.assert(fit.cost < plain.cost, "cheaper than any reading on the central circle");
+		this.assertEquals(fit.data[\states].detect { |st| st[\region] == [0, "major", 1] }[\tonic], 1, "as data: the region with its circle");
+		twelve = this.prIn(RLScale.major(RLEDO(12)), [0, 3, 4, 0]);
+		this.assertEquals(RLFit(twelve, RLRegions(RLEDO(12)), RLFit.handModel((circles: true))).states.size, RLFit(twelve, RLRegions(RLEDO(12))).states.size,
+			"twelve notes have one circle: nothing more");
+	}
+
 	test_spelled_notes_in_other_divisions {
 		this.assertEquals(RLScore.pitchOf(RLEDO(12), 68, -4), 8, "A flat above middle C in 12 steps");
 		this.assertEquals(RLScore.pitchOf(RLEDO(19), 68, -4), 13, "in 19 steps");

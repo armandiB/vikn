@@ -29,11 +29,23 @@
 //                    scores, how often and how far the key changes, as bits (minus log2 of the frequency). The cost
 //                    of a reading is then the length of its description, and a passage is in a key when saying
 //                    so is shorter than not. Count the model on other pieces than the one read.
+//
+// Two more contexts, each only with a model that asks for it (tried since Dec 11 2026, not a default):
+//   \nokey: true     a third context, no key: every chord named outright, one of the division's roots and six
+//                    types (log2 of 6 N bits: what a counted model adds to a foreign chord in twelve notes,
+//                    log2 72). A stretch outside every key is then a passage of its own, not a key that holds
+//                    foreign chords. In a division of N steps a foreign chord and a first triad also cost log2
+//                    of N / 12 more: the counted models name them among twelve roots.
+//   \circles: true   where the fifth does not reach every tone of a division (14, 15, 20, 21, 24 steps), the
+//                    regions of every circle of fifths (RLRegions:circles), not of the central tonic's alone.
+//                    A region of another circle is distant (class 5), and a change to a distant region costs
+//                    more by as many more of them as there are to choose from.
 
 RLFit {
 	classvar <defaultCosts;
 	var <chords, <regions, <costs, <span, <system, <states, <path, <cost, <segments, <surprises, <chosen, <extra;
 	var triadSpace, triadContext, triadGraph, distances, readings, again, cores, targets, shapes, lengths;
+	var noKey = false, everyCircle = false, nameCost = 0, divisionMore = 0, circleMore = 0, foreignKind = 8;
 
 	*initClass {
 		defaultCosts = IdentityDictionary[
@@ -135,6 +147,9 @@ RLFit {
 		c[\again] !? { |x| model[\again] = x };
 		// a seventh as a tone added to the triad: only when asked ((added: true))
 		c[\added] !? { |x| model[\added] = x };
+		// a context of no key, the regions of every circle of fifths: only when asked ((nokey: true), (circles: true))
+		c[\nokey] !? { |x| model[\nokey] = x };
+		c[\circles] !? { |x| model[\circles] = x };
 		model[\unit] = "hand-set";
 		^model
 	}
@@ -193,6 +208,7 @@ RLFit {
 		// a style prior (RLStylePrior) is taken for its model
 		if(table.isKindOf(RLStylePrior)) { table = table.model };
 		costs = if(table.notNil and: { table[\major].notNil }) { table } { RLFit.handModel(table) };
+		this.prAsked;
 		this.prAgain;
 		this.prShared;
 		this.prTriads;
@@ -200,6 +216,19 @@ RLFit {
 		this.prSolve;
 		this.prSegments;
 		this.prSurprises;
+	}
+
+	// What the model asks for beyond keys and triads (\nokey, \circles), in a division of the octave: what naming
+	// a chord outright costs, and what a chord named among twelve roots costs more among N.
+	prAsked {
+		var edo = system.isKindOf(RLEDO) and: { system.isKindOf(RLScale).not } and: { system.steps.isInteger };
+		foreignKind = if(costs[\forms] == true) { 15 } { 8 };
+		noKey = edo and: { costs[\nokey] == true };
+		everyCircle = edo and: { costs[\circles] == true } and: { regions.circles > 1 };
+		if(noKey) {
+			nameCost = (6 * system.steps).log2;
+			divisionMore = (system.steps / 12).log2;
+		};
 	}
 
 	// A chord written again: the root and the tones of the chord before (another inversion, a repetition). With a
@@ -284,10 +313,14 @@ RLFit {
 
 	// every state reads every chord: what the chord is there, what it costs, what the step into it costs
 	prStates {
-		var n = chords.size, central = regions.central, list, final;
-		list = regions.regions(span, this.modes).sort { |a, b|
+		var n = chords.size, central = regions.central, list, final, own, distant;
+		// the central tonic's circle first, then the nearest tonics, the central mode first
+		list = regions.regions(span, this.modes, everyCircle).sort { |a, b|
 			var ka = [a[0].abs, if(a[1] == central[1]) { 0 } { 1 }, a[0]], kb = [b[0].abs, if(b[1] == central[1]) { 0 } { 1 }, b[0]];
-			(ka[0] < kb[0]) or: { (ka[0] == kb[0]) and: { (ka[1] < kb[1]) or: { (ka[1] == kb[1]) and: { ka[2] >= kb[2] } } } }
+			var ca = a[2] ? 0, cb = b[2] ? 0;
+			(ca < cb) or: { (ca == cb) and: {
+				(ka[0] < kb[0]) or: { (ka[0] == kb[0]) and: { (ka[1] < kb[1]) or: { (ka[1] == kb[1]) and: { ka[2] >= kb[2] } } } }
+			} }
 		};
 		// with a model that says so (\final), a region of another mode than major and minor is offered on the
 		// piece's final alone: a mode is named from the tone a piece ends on. A piece that does not end where
@@ -296,9 +329,19 @@ RLFit {
 			final = if(this.opening == this.final) { this.final };
 			list = list.select { |r| RLRegions.charted(r[1]) or: { final.notNil and: { regions.tonicOf(r) == final } } };
 		};
+		// with the regions of every circle there are more distant regions to change to: a change to one costs
+		// more by how many more (the counted cost of a distant change is shared among those of one circle)
+		if(everyCircle) {
+			own = list.select { |r| (r[2] ? 0) == 0 };
+			distant = own.count { |r| this.prClass(central, r) == 5 }.max(1);
+			circleMore = ((distant + (list.size - own.size)) / distant).log2;
+		};
 		states = list.collect { |r| (kind: \region, region: r, scale: this.prScale(r)) };
 		if(triadSpace.notNil) { states = states.add((kind: \triads)) };
-		readings = states.collect { |st| if(st[\kind] == \region) { this.prReadRegion(st[\scale], st[\region][1]) } { this.prReadTriads } };
+		if(noKey) { states = states.add((kind: \free)) };
+		readings = states.collect { |st|
+			switch(st[\kind], \region, { this.prReadRegion(st[\scale], st[\region][1]) }, \triads, { this.prReadTriads }, { this.prReadFree })
+		};
 	}
 
 	// The final: the root of the last chord that has one (a pitch class of the system; nil when none has); and
@@ -336,7 +379,10 @@ RLFit {
 	// The class of a region seen from another: Schoenberg's chart between major and minor regions, the steps in
 	// the context of modes for a region of another mode, and for every region with a model whose \distances
 	// says "modes" (RLRegions.classBetween).
-	prClass { |a, b| ^RLRegions.classBetween(a[1], b[0] - a[0], b[1], costs[\distances].asString == "modes") }
+	prClass { |a, b|
+		if((a[2] ? 0) != (b[2] ? 0)) { ^5 };
+		^RLRegions.classBetween(a[1], b[0] - a[0], b[1], costs[\distances].asString == "modes")
+	}
 
 	// What of a chord says its kind in a key. With a model that has \added, a chord is of the kind of its triad:
 	// its root and the tones a third and a fifth above it. A seventh, a sixth, a ninth are tones added to it and
@@ -419,10 +465,18 @@ RLFit {
 		// the cost of each chord given the one before, both read in this region (of the first chord alone at 0);
 		// a chord written again costs what the model says of it, whatever the region
 		step = chords.collect { |c, i|
-			(again[i] ?? { if(i == 0) { (table[\opens] ? table[\first])[kind[0]] } { table[\step][kind[i - 1]][kind[i]] } })
+			(again[i] ?? {
+				if(i == 0) { (table[\opens] ? table[\first])[kind[0]] } { table[\step][kind[i - 1]][kind[i]] }
+				+ if(kind[i] == foreignKind) { divisionMore } { 0 }
+			})
 			+ this.prRest(table, i, kind[i])
 		};
 		^(deg: deg, kinds: kinds, kind: kind, step: step, target: targets)
+	}
+
+	// No key: every chord named outright, whatever came before; it lasts and ends as among the triads.
+	prReadFree {
+		^(free: true, step: chords.collect { |c, i| (again[i] ? nameCost) + this.prRestTriads(i) })
 	}
 
 	prReadTriads {
@@ -431,8 +485,8 @@ RLFit {
 			var d;
 			case
 			{ again[i].notNil } { again[i] }
-			{ tri[i].isNil } { costs[\foreign] }
-			{ (i == 0) or: { tri[i - 1].isNil } } { costs[\first_triad] ? 0 }
+			{ tri[i].isNil } { costs[\foreign] + divisionMore }
+			{ (i == 0) or: { tri[i - 1].isNil } } { (costs[\first_triad] ? 0) + divisionMore }
 			{
 				d = this.prDistance(tri[i - 1], tri[i]);
 				d == 0
@@ -446,7 +500,8 @@ RLFit {
 	prChange { |a, b|
 		^case
 		{ (a[\kind] == \region) and: { b[\kind] == \region } } {
-			costs[\change][a[\region][1]][if(a === b) { 0 } { this.prClass(a[\region], b[\region]) }]
+			var far = if(a === b) { 0 } { this.prClass(a[\region], b[\region]) };
+			costs[\change][a[\region][1]][far] + if(far == 5) { circleMore } { 0 }
 		}
 		{ a === b } { 0 }
 		{ costs[\context] }
@@ -501,11 +556,10 @@ RLFit {
 		what = options.collect { |opts, i|
 			opts.collect { |o, a|
 				states.collect { |st, k|
-					if(st[\kind] == \region) {
-						if(a == 0) { readings[k][\kind][i] } { this.prKindOf(o, i, k) }
-					} {
-						if(a == 0) { readings[k][\tri][i] } { this.prTriad(o) }
-					}
+					switch(st[\kind],
+						\region, { if(a == 0) { readings[k][\kind][i] } { this.prKindOf(o, i, k) } },
+						\triads, { if(a == 0) { readings[k][\tri][i] } { this.prTriad(o) } },
+						{ \named })
 				}
 			}
 		};
@@ -552,10 +606,12 @@ RLFit {
 		if(st[\kind] == \region) {
 			table = costs[st[\region][1]];
 			^if(before.isNil) { (table[\opens] ? table[\first])[now] } { table[\step][before][now] }
+			+ if(now == foreignKind) { divisionMore } { 0 }
 		};
+		if(st[\kind] == \free) { ^nameCost };
 		^case
-		{ now.isNil } { costs[\foreign] }
-		{ before.isNil } { costs[\first_triad] ? 0 }
+		{ now.isNil } { costs[\foreign] + divisionMore }
+		{ before.isNil } { (costs[\first_triad] ? 0) + divisionMore }
 		{ d = this.prDistance(before, now); d == 0 } { costs[\same] ? 1.0 }
 		{ min(d * costs[\generator], costs[\far]) }
 	}
@@ -606,11 +662,18 @@ RLFit {
 			seg[\progressions] = seg[\word].collect { |w| w !? { st[\scale].progressionOf(w) } };
 			what = read[\deg];
 		} {
-			seg[\numerals] = idx.collect { |i| read[\tri][i] !? { |t| t.name } ? "?" };
-			seg[\word] = idx.drop(1).collect { |i|
-				if(read[\tri][i].notNil and: { read[\tri][i - 1].notNil }) { this.prTriadWord(read[\tri][i - 1], read[\tri][i]) }
+			if(st[\kind] == \free) {
+				// no key: each chord by its root's name, no word between them
+				seg[\numerals] = idx.collect { |i| chords[i][\root] !? { |r| system.name(r).asString } ? "?" };
+				seg[\word] = idx.drop(1).collect { nil };
+				what = chords.collect { |c| c[\root] };
+			} {
+				seg[\numerals] = idx.collect { |i| read[\tri][i] !? { |t| t.name } ? "?" };
+				seg[\word] = idx.drop(1).collect { |i|
+					if(read[\tri][i].notNil and: { read[\tri][i - 1].notNil }) { this.prTriadWord(read[\tri][i - 1], read[\tri][i]) }
+				};
+				what = read[\tri];
 			};
-			what = read[\tri];
 		};
 		// patterns are looked for in the moves alone: a root (a triad) that stays is passed over. Each run keeps
 		// where it is in the chords: from, to, and next, the chord that follows it on another root (nil at the end).
@@ -790,7 +853,7 @@ RLFit {
 	// into its context cost), the passages, the surprises, where it differs from the keys the chords carry.
 	data { |score|
 		var cover = score !? { this.coverage(score) }, str = { |x| x !? { x.asString } };
-		var region = { |r| r !? { [r[0], r[1].asString] } };
+		var region = { |r| r !? { [r[0], r[1].asString] ++ if((r[2] ? 0) == 0) { [] } { [r[2]] } } };
 		var perChord = Array.newClear(chords.size);
 		segments.do { |seg, si|
 			var read = readings[seg[\state]];
@@ -799,7 +862,7 @@ RLFit {
 				perChord[i] = (
 					onset: c[\onset], dur: c[\dur], mn: c[\mn], root: c[\root], bass: c[\bass], pcs: c[\pcs], label: str.(c[\label]),
 					key: region.(c[\key]), applied: region.(c[\applied]), state: seg[\state], passage: si, numeral: seg[\numerals][k],
-					kind: if(seg[\kind] == \region) { read[\kinds][i].asString } { if(read[\tri][i].isNil) { "foreign" } { "triad" } },
+					kind: switch(seg[\kind], \region, { read[\kinds][i].asString }, \triads, { if(read[\tri][i].isNil) { "foreign" } { "triad" } }, { "named" }),
 					degree: if(seg[\kind] == \region) { read[\deg][i] },
 					target: if(seg[\kind] == \region) { if((read[\kinds][i] == \dominant) or: { read[\kinds][i] == \leading }) { read[\target][i] } },
 					step: read[\step][i], change: if(i > 0) { this.prChange(states[path[i - 1]], states[path[i]]) } { 0 },
@@ -818,7 +881,7 @@ RLFit {
 					(kind: "region", title: this.regionTitle(st[\region]), region: region.(st[\region]), name: str.(regions.nameOf(st[\region])),
 						relation: this.prClass(regions.central, st[\region]), tonic: regions.tonicOf(st[\region]), tones: st[\scale].degrees,
 						alternates: st[\scale].alternates)
-				} { (kind: "triads", title: "triads") }
+				} { (kind: st[\kind].asString, title: this.title(st)) }
 			},
 			chords: perChord,
 			passages: segments.collect { |seg, si|
@@ -841,8 +904,8 @@ RLFit {
 		)
 	}
 
-	// The name of a passage's context, or of a region: "F minor (t)", "triads".
-	title { |seg| ^if(seg[\kind] == \region) { this.regionTitle(seg[\region]) } { "triads" } }
+	// The name of a passage's context, or of a region: "F minor (t)", "triads", "no key".
+	title { |seg| ^switch(seg[\kind], \region, { this.regionTitle(seg[\region]) }, \free, { "no key" }, { "triads" }) }
 	regionTitle { |r|
 		^"% %%".format(system.name(regions.tonicOf(r)), r[1], regions.nameOf(r) !? { |n| " (" ++ n ++ ")" } ? "")
 	}
@@ -861,11 +924,9 @@ RLFit {
 				si + 1, seg[\first], seg[\last], c0[\mn] ? "?", c1[\mn] ? "?", this.title(seg), seg[\cost].round(0.01),
 				if(steps > 0) { (seg[\cost] / steps).round(0.01) } { "-" }));
 			lines = lines.add("    " ++ seg[\numerals].join(" "));
-			if(seg[\kind] == \region) {
-				lines = lines.add("    steps: " ++ seg[\progressions].collect { |p| (p ? "?").asString }.join(" "));
-			} {
-				lines = lines.add("    word: " ++ seg[\word].collect { |w| (w ? "?").asString }.join(" "));
-			};
+			switch(seg[\kind],
+				\region, { lines = lines.add("    steps: " ++ seg[\progressions].collect { |p| (p ? "?").asString }.join(" ")) },
+				\triads, { lines = lines.add("    word: " ++ seg[\word].collect { |w| (w ? "?").asString }.join(" ")) });
 			seg[\patterns].do { |pat|
 				lines = lines.add("    pattern: % repeated % times, chords % to %".format(pat[\unit], pat[\repeats].round(0.01), pat[\from], pat[\to]));
 			};
