@@ -34,7 +34,7 @@ A chord may change where a note starts on this grid of the bar, in quarter notes
 argument:: maxSpan
 The longest span tried under one chord, in quarter notes; a longer chord comes out as spans in a row, joined: the second pays for going on, not for a new chord, and the programme keeps, at each place, the readings that end on each chord worth going on from, so that the reading is the cheapest one exactly.
 argument:: rate
-How many notes' worth of evidence a quarter note of sound is. The one number not counted but chosen: 4 to 6 gave the most of the analysts' roots on three first movements of Beethoven; the best value differs from movement to movement.
+How many notes' worth of evidence a quarter note of sound is (6; 4 until Dec 11 2026). The one number not counted but chosen: of 2, 3, 4, 6, 8 and 10 tried on 1,644 labelled movements, 6 has the most of the analysts' roots and tones and loses none of their keys; the best value differs from movement to movement.
 argument:: byClass
 true: a tone is a pitch class of the score's system, not a place on the line of fifths, and each kind of chord is placed in that system by ratio (link::#*ratioOf::): a tone four fifths above its root is a major third, 5/4, wherever the division puts 5/4 (in 22 steps, 7 steps, which is nine fifths). So counts made on twelve notes read a division where thirds are not stacks of fifths, or one with several circles of fifths. What is lost is spelling. false: on the line of fifths. nil: by pitch class only for a score in another division whose notes are not spelled, or when the model has a kind of chord given in steps.
 

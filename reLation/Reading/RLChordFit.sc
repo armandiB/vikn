@@ -78,12 +78,14 @@ RLChordFit {
 	// grain: a chord may change where a note starts on this grid of the bar, in quarter notes (0.5: every eighth).
 	// maxSpan: the longest span tried under one chord, in quarter notes (longer chords come out as spans joined).
 	// rate: how many notes' worth of evidence a quarter note of sound is (4: each sixteenth note of it is one).
-	// The one number here not counted but chosen: 4 to 6 gave the most of the analysts' roots on three first
-	// movements of Beethoven (sonatas 2, 5, 10); the best value differs from movement to movement (1 to 12).
+	// The one number here not counted but chosen: 6 since Dec 11 2026 (4 before). On 1,644 labelled movements
+	// (HomewareSC, Math/Category_Theory/PROGRESS.md), 2, 3, 4, 6, 8 and 10 tried: 6 has the most of the analysts'
+	// roots and tones and loses none of their keys; past it the keys go. The best value differs from movement
+	// to movement (1 to 12 on three first movements of Beethoven).
 	// grain nil: the grid the model was counted on (0.5 when it does not say).
 	// byClass: tones as pitch classes and kinds placed by ratio (above); nil: so for a score in another division
 	// whose notes have no place on a line of fifths.
-	*new { |score, model, grain, maxSpan = 8, rate = 4, byClass| ^super.new.prInit(score, model, grain, maxSpan, rate, byClass) }
+	*new { |score, model, grain, maxSpan = 8, rate = 6, byClass| ^super.new.prInit(score, model, grain, maxSpan, rate, byClass) }
 
 	// A reading by pitch class with kinds of chord of the piece's own, each kept only if it pays for itself.
 	// candidates: [(steps: [0, 5, 12, 15], p: 0.3, name: "m6"), ...], the likeliest first (\p: the kind's share of
@@ -92,7 +94,7 @@ RLChordFit {
 	// kind costs to say (RLChordFit.kindCost). The reading answered is the cheapest; its model's \learned names
 	// the kinds kept and \learned_cost is what they cost to say: `owed`, which the reading owes beside one made
 	// without them (`total`). With none kept it is the plain reading by pitch class.
-	*learning { |score, model, candidates, grain, maxSpan = 8, rate = 4|
+	*learning { |score, model, candidates, grain, maxSpan = 8, rate = 6|
 		var base = model ? defaultModel, sum = base[\types].sum { |t| t[\p] }, kept = [], owed = 0, best, build;
 		build = { |kinds|
 			var mass = kinds.sum { |k| k[\p] }.min(0.9), m = base.copy;
